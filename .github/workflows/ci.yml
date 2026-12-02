@@ -1,0 +1,57 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ matrix.os }} / Node ${{ matrix.node-version }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            node-version: "20"
+          - os: ubuntu-latest
+            node-version: "22"
+          - os: macos-latest
+            node-version: "22"
+
+    steps:
+      - name: 检出仓库代码
+        uses: actions/checkout@v4
+
+      - name: 配置 Node.js ${{ matrix.node-version }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+
+      - name: 校验 JSON 配置文件语法
+        run: |
+          node -e "const fs=require('fs'); for (const p of ['plugin.json','sidecars/subagent_board/package.json','sidecars/subagent_board/sidecar.json']) JSON.parse(fs.readFileSync(p,'utf8'));"
+
+      - name: 执行 JavaScript 语法检查
+        run: |
+          node --check \
+            sidecars/subagent_board/main.mjs \
+            sidecars/subagent_board/lib/format_helpers.mjs \
+            sidecars/subagent_board/lib/ls_client.mjs \
+            sidecars/subagent_board/lib/swarm_reader.mjs \
+            sidecars/subagent_board/lib/transcript_reader.mjs \
+            sidecars/subagent_board/lib/tree_scanner.mjs \
+            sidecars/subagent_board/app.js
+
+      - name: 运行全部单元测试
+        run: node --test tests/unit.test.mjs

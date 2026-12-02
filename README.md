@@ -1,5 +1,10 @@
 # Antigravity Subagent Board（子代理组看板）
 
+[![CI](https://github.com/thedawn3/antigravity-subagent-board/actions/workflows/ci.yml/badge.svg)](https://github.com/thedawn3/antigravity-subagent-board/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/thedawn3/antigravity-subagent-board?label=Release&color=2563eb)](https://github.com/thedawn3/antigravity-subagent-board/releases)
+[![License: MIT](https://img.shields.io/badge/License-MIT-16a34a.svg)](./LICENSE)
+![Node.js 20+](https://img.shields.io/badge/Node.js-20%2B-339933.svg)
+
 面向 **Google Antigravity 2.0** 的通用子代理组可视化插件（纯官方 Sidecar UI 规范，零非官方 DOM 注入、零额外 Token 消耗）。
 
 无论通过 `/teamwork` 多层架构师/探索者/审校者编排、直接调用 `invoke_subagent`、`run_workflow`、`team-*` 技能还是 `/swarm`，均可在一个侧栏面板中直观查看整棵子代理树的运行状态、所用模型、上下文消耗、代理间消息流与完整对话轨迹。
