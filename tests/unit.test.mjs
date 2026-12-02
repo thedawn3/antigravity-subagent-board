@@ -17,7 +17,9 @@ import {
   shortenPath,
   stripRedundantCd,
 } from '../sidecars/subagent_board/lib/format_helpers.mjs';
-import { formatModelLabel, humanizeTranscriptModel } from '../sidecars/subagent_board/lib/ls_client.mjs';
+import { readBoundedFile } from '../sidecars/subagent_board/lib/bounded_file.mjs';
+import { formatModelLabel, humanizeTranscriptModel, parseLoopbackAddress } from '../sidecars/subagent_board/lib/ls_client.mjs';
+import { resolveAgentSession } from '../sidecars/subagent_board/lib/session_scope.mjs';
 import {
   clearSwarmReaderCaches,
   readSwarmBoard,
@@ -55,6 +57,40 @@ after(() => {
 
 const DEMO_UUID = '11111111-2222-3333-4444-555555555555';
 const DEMO_PARENT = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+
+test('LS addresses accept HTTP(S) loopback only and preserve HTTPS', () => {
+  assert.equal(parseLoopbackAddress('https://[::1]:123').base.protocol, 'https:');
+  assert.equal(parseLoopbackAddress('127.1.2.3:456').hostname, '127.1.2.3');
+  assert.equal(parseLoopbackAddress('localhost:789').hostname, 'localhost');
+  for (const addr of ['example.test:42', '192.0.2.1', 'http://localhost@example.test', 'ftp://localhost', 'localhost/rpc']) {
+    assert.throws(() => parseLoopbackAddress(addr));
+  }
+});
+
+test('bounded file previews and transcript tails do not read beyond their window', () => {
+  const file = join(createTempDir(), 'bounded.txt');
+  writeFileSync(file, 'ignore-me\ncut-this\nlast\n');
+  const preview = readBoundedFile(file, 6);
+  assert.equal(preview.bytes.toString(), 'ignore');
+  assert.equal(preview.truncated, true);
+  const tail = readBoundedFile(file, 9, { tail: true });
+  assert.equal(tail.bytes.toString(), 'last\n');
+  assert.equal(tail.truncated, true);
+  assert.equal(readBoundedFile(file, 5, { tail: true }).bytes.toString(), 'last\n');
+});
+
+test('agent detail requires a host binding and proof for another session id', async () => {
+  const unrelated = '22222222-2222-2222-2222-222222222222';
+  const group = async (id) => {
+    assert.equal(id, DEMO_PARENT);
+    return { roleById: { [DEMO_PARENT]: 'root', [DEMO_UUID]: 'child' } };
+  };
+  assert.equal(await resolveAgentSession('', DEMO_UUID, group), '');
+  assert.equal(await resolveAgentSession(DEMO_PARENT, null, group), DEMO_PARENT);
+  assert.equal(await resolveAgentSession(DEMO_PARENT, DEMO_UUID, group), DEMO_UUID);
+  assert.equal(await resolveAgentSession(DEMO_PARENT, unrelated, group), '');
+  assert.equal(await resolveAgentSession(DEMO_PARENT, DEMO_UUID, async () => ({ roleById: { [DEMO_UUID]: 'child' } })), '');
+});
 const DEMO_ROLE_MAP = {
   [DEMO_UUID]: 'Backend Explorer',
   [DEMO_PARENT]: 'Track Orchestrator',

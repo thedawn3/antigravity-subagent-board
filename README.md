@@ -7,6 +7,8 @@
 
 面向 **Google Antigravity 2.0** 的通用子代理组可视化插件（纯官方 Sidecar UI 规范，零非官方 DOM 注入、零额外 Token 消耗）。
 
+运行侧栏必须由 Antigravity 宿主提供 `sidecar_sdk` 和已绑定的会话上下文；独立运行 `node main.mjs` 不是受支持的启动方式。离线单元测试不需要宿主。工件预览最多读取 256 KiB；详情只解析 transcript 文件末尾最多 8 MiB 的完整起始行。
+
 无论通过 `/teamwork` 多层架构师/探索者/审校者编排、直接调用 `invoke_subagent`、`run_workflow`、`team-*` 技能还是 `/swarm`，均可在一个侧栏面板中直观查看整棵子代理树的运行状态、所用模型、上下文消耗、代理间消息流与完整对话轨迹。
 
 ---

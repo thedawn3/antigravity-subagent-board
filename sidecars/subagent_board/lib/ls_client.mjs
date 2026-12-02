@@ -7,12 +7,24 @@
 
 import http from 'node:http';
 import https from 'node:https';
+import { isIPv4 } from 'node:net';
 
 const USER_STATUS_TTL_MS = 5 * 60 * 1000;
 const PLACEHOLDER_RE = /^MODEL_PLACEHOLDER_/i;
 
 // 模型目录缓存：有效期 5 分钟，避免高频轮询重复调用 GetUserStatus
 let modelCatalogCache = { fetchedAt: 0, byId: {} };
+
+export function parseLoopbackAddress(addr) {
+  const base = new URL(/^[a-z][a-z\d+.-]*:\/\//i.test(addr) ? addr : `http://${addr}`);
+  const hostname = base.hostname === '[::1]' ? '::1' : base.hostname;
+  if (!['http:', 'https:'].includes(base.protocol) ||
+      base.username || base.password || base.pathname !== '/' || base.search || base.hash ||
+      !(hostname === 'localhost' || hostname === '::1' || (isIPv4(hostname) && hostname.startsWith('127.')))) {
+    throw new Error('Language Server 地址必须是 HTTP(S) 回环地址');
+  }
+  return { base, hostname };
+}
 
 /**
  * 调用本地 Language Server Connect HTTP+JSON 接口。
@@ -21,14 +33,14 @@ let modelCatalogCache = { fetchedAt: 0, byId: {} };
  * @param {object} body 请求体
  * @param {number} timeoutMs 超时毫秒数，默认 3500
  */
-export function lsRequest(serviceName, method, body, timeoutMs = 3500) {
+export async function lsRequest(serviceName, method, body, timeoutMs = 3500) {
   const addr = (process.env.ANTIGRAVITY_LS_ADDRESS || '').trim();
   const csrf = (process.env.ANTIGRAVITY_CSRF_TOKEN || '').trim();
   if (!addr || !csrf) {
-    return Promise.reject(new Error('Language Server 环境变量未就绪'));
+    throw new Error('Language Server 环境变量未就绪');
   }
 
-  const base = new URL(addr.startsWith('http') ? addr : `http://${addr}`);
+  const { base, hostname } = parseLoopbackAddress(addr);
   const payload = JSON.stringify(body || {});
   const transport = base.protocol === 'https:' ? https : http;
   const servicePrefix =
@@ -39,7 +51,16 @@ export function lsRequest(serviceName, method, body, timeoutMs = 3500) {
   return new Promise((resolve, reject) => {
     const req = transport.request(
       {
-        hostname: base.hostname,
+        hostname,
+        agent: false,
+        ...(hostname === 'localhost' && {
+          lookup: (_host, options, callback) => {
+            const family = options.family === 6 ? 6 : 4;
+            const address = family === 6 ? '::1' : '127.0.0.1';
+            if (options.all) callback(null, [{ address: '127.0.0.1', family: 4 }, { address: '::1', family: 6 }]);
+            else callback(null, address, family);
+          },
+        }),
         port: base.port,
         path: `${servicePrefix}/${method}`,
         method: 'POST',
@@ -51,7 +72,7 @@ export function lsRequest(serviceName, method, body, timeoutMs = 3500) {
           'Content-Length': Buffer.byteLength(payload),
         },
         timeout: timeoutMs,
-        rejectUnauthorized: false,
+        rejectUnauthorized: true,
       },
       (res) => {
         let text = '';

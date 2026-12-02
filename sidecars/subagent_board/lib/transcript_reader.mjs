@@ -8,9 +8,9 @@
  * - GENERIC 输出剔除重复时间戳并将纯确认语句收敛为 shortStatus
  */
 
-import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { readBoundedFile } from './bounded_file.mjs';
 import {
   cleanActivitySummary,
   cleanToolOutputText,
@@ -217,11 +217,17 @@ export function parseTranscriptEvents(
   transcriptPath,
   { limit = 150, beforeStep = null, workspaceRoots = [], roleById = {}, swarmBoardBySeq = null } = {},
 ) {
-  if (!transcriptPath || !existsSync(transcriptPath)) {
+  let transcript;
+  try {
+    if (transcriptPath) transcript = readBoundedFile(transcriptPath, 8 * 1024 * 1024, { tail: true });
+  } catch (err) {
+    if (err.code !== 'ENOENT') throw err;
+  }
+  if (!transcript?.bytes) {
     return { events: [], totalEvents: 0, hasMore: false, oldestStepIndex: null, lastPlanner: null };
   }
 
-  const rawText = readFileSync(transcriptPath, 'utf-8');
+  const rawText = transcript.bytes.toString('utf-8');
   const lines = rawText.split(/\r?\n/).filter((l) => l.trim().length > 0);
   const parsed = [];
 
@@ -388,6 +394,7 @@ export function parseTranscriptEvents(
     events: sliced,
     totalEvents: allEvents.length,
     hasMore: start > 0,
+    transcriptTruncated: transcript.truncated,
     oldestStepIndex: sliced.length ? sliced[0].stepIndex : null,
     lastPlanner,
   };
@@ -539,6 +546,7 @@ export async function readAgentDetail(conversationId, { limit = 150, beforeStep 
     events,
     totalEvents: parsed.totalEvents,
     hasMore: parsed.hasMore,
+    transcriptTruncated: parsed.transcriptTruncated,
     oldestStepIndex: parsed.oldestStepIndex,
   };
 }

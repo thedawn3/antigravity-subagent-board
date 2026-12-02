@@ -8,16 +8,17 @@
  * - GET /api/teamwork-doc 严格受限的 Teamwork 工件只读预览
  */
 
-import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, join, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Response, SidecarApp } from 'sidecar_sdk';
-import { buildGroupSnapshot, resolveAppDataDirs } from './lib/tree_scanner.mjs';
+import { readBoundedFile } from './lib/bounded_file.mjs';
+import { resolveAgentSession, sessionId } from './lib/session_scope.mjs';
+import { buildGroupSnapshot, getCachedGroupContext, resolveAppDataDirs } from './lib/tree_scanner.mjs';
 import { readAgentDetail } from './lib/transcript_reader.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const MAX_DOC_BYTES = 256 * 1024;
-const UUID_OR_ID_RE = /^[0-9a-f-]{8,}$/i;
 
 const STATIC = {
   '/styles.css': ['styles.css', 'text/css; charset=utf-8'],
@@ -59,21 +60,20 @@ export function readTeamworkDocSafe(targetPath) {
     return { ok: false, status: 403, error: '仅允许读取 scratch/teamwork 目录下的工件文档' };
   }
 
-  let st;
+  let preview;
   try {
-    st = statSync(realTarget);
+    preview = readBoundedFile(realTarget, MAX_DOC_BYTES);
   } catch {
-    return { ok: false, status: 404, error: '无法读取文件属性' };
+    return { ok: false, status: 404, error: '无法读取文件' };
   }
-  if (!st.isFile()) {
+  const { stat: st, bytes, truncated } = preview;
+  if (!bytes) {
     return { ok: false, status: 400, error: '目标不是常规文件' };
   }
 
-  let content = readFileSync(realTarget, 'utf-8');
-  let truncated = false;
-  if (st.size > MAX_DOC_BYTES) {
-    content = `${content.slice(0, MAX_DOC_BYTES)}\n\n...（文件超过 256 KB，预览已截断，请点击“在侧栏打开文件”查看完整内容）`;
-    truncated = true;
+  let content = new TextDecoder().decode(bytes, { stream: truncated });
+  if (truncated) {
+    content += '\n\n...（文件超过 256 KB，预览已截断，请点击“在侧栏打开文件”查看完整内容）';
   }
 
   return {
@@ -101,9 +101,10 @@ for (const [route, [file, contentType]] of Object.entries(STATIC)) {
 app.api(
   '/api/group',
   async (data) => {
-    const conv = String(data?.conversationId || app.config?.conversationId || '').trim();
-    if (!conv || !UUID_OR_ID_RE.test(conv)) {
-      return { status: 'no-conversation', activeConversationId: conv };
+    const conv = sessionId(app.config?.conversationId);
+    const requested = data?.conversationId;
+    if (!conv || (requested != null && requested !== '' && sessionId(requested) !== conv)) {
+      return { status: 'no-conversation', activeConversationId: '' };
     }
     try {
       return await buildGroupSnapshot(conv);
@@ -121,11 +122,13 @@ app.api(
 app.api(
   '/api/agent',
   async (data) => {
-    const conv = String(data?.conversationId || app.config?.conversationId || '').trim();
-    if (!conv || !UUID_OR_ID_RE.test(conv)) {
-      return { status: 'no-conversation', conversationId: conv };
-    }
+    const bound = app.config?.conversationId;
+    let conv = '';
     try {
+      conv = await resolveAgentSession(bound, data?.conversationId, getCachedGroupContext);
+      if (!conv || sessionId(app.config?.conversationId) !== sessionId(bound)) {
+        return { status: 'no-conversation', conversationId: '' };
+      }
       const limit = Number(data?.limit || 150);
       const beforeStep = data?.beforeStep != null && data.beforeStep !== '' ? Number(data.beforeStep) : null;
       return await readAgentDetail(conv, { limit, beforeStep });
